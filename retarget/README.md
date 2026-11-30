@@ -32,7 +32,7 @@
 | `check_speed.py` | 관절 궤적을 영상 속도로 재생할 때 iiwa 관절 속도 한계(`robot.urdf`)를 넘는 프레임 비율 (참고, 공식은 5-2) |
 | `compare_runs.py` | 설정 한 항목만 바꾼 실행들을 한 표로 비교 (성공률, 팔 회전각 차이, 관절 한계에 붙은 비율, 튐, 시간) |
 | `compare_elbow.py` | 사람 팔꿈치 입력 유무 비교 (A·B·C 팔꿈치 없이 / 써서, 할 수 있는 목표 기준 손목 성공·팔 회전각 30° 안·한계·튐·시간, 태스크별) |
-| `results_v1_2.md`, `results/v1_2*/` | **현재 공식 결과**: 설정 v1.2 × `episodes_v4`, 비교 실행 A clamp·C SEW 포함·C continuity(`results/v1_3_Ccont/`) (npz는 서버 `~/out/hyojeong/retarget/v1_2*`) |
+| `results_v1_2.md`, `results/v1_2*/` | **현재 공식 결과**: 설정 v1.2 × `episodes_v4`, 비교 실행 A clamp·C SEW 포함·C continuity(`results/v1_3_Ccont/`)·C smooth(`results/v1_3_Csmooth/`, 9절) (npz는 서버 `~/out/hyojeong/retarget/v1_2*`) |
 | `results_v4.md`, `results/v4/` | 설정 v1.1 × `episodes_v4` (비교용, 팔꿈치 입력·1 cm·5°) |
 | `results_v1.md`, `results/v1/` | 이전 데이터 `episodes_v1` 결과 (비교용, npz는 서버 `~/out/hyojeong/retarget/v1`) |
 
@@ -65,7 +65,7 @@ sbatch -p p02 -w DIS01 -n 1 -c 1 --mem=4G --job-name retarget_본인이름 -o $O
 - 실패는 멈추지 않고 `summary.csv`에 이유와 함께 기록. 기본 제외 `T2_E008`(싱크 문제, `--exclude`).
 - 알고리즘별로 나눠 동시에 돌리려면 같은 `-w` 노드로 sbatch 세 번, 각각 `--algos A_DLS` / `B_mink` / `C_eaik`. 이때 요약은 `summary_A_DLS.csv`처럼 알고리즘마다 따로 저장된다 (동시에 한 파일에 쓰지 않게).
 - 시험: `--limit 3` 또는 `--ids "T1_E00*"`.
-- **비교 실행 (v1.2)**: 설정 파일을 복사해 한 항목만 바꾸고 `--config`로 넘긴다. A 한계 처리 비교 `"A_DLS": {"limits": "clamp"}` → `--algos A_DLS`, C 풀이 방식 비교 `"C_eaik": {"select": "sew"}` → `--algos C_eaik` (느려서 `--ids "T1_*"` 등으로 나눠 작업 여러 개). C 사람 팔꿈치 없이(A·B와 같은 입력) `"C_eaik": {"select": "continuity"}` → `--algos C_eaik`, 결과 `v1_3_Ccont` (격자라 224개 약 25분, 작업 하나로). sbatch 안에서는 `. ~/use_robot.sh`의 `conda activate`가 CondaError를 내지만, `source ~/use_robot.sh` 한 창에서 제출하면 환경이 넘어간다. 바꾼 설정 파일은 `/tmp`가 아니라 `~/out/본인이름/` 아래에 둔다 (계산 노드에서 `/tmp`가 안 보임).
+- **비교 실행 (v1.2)**: 설정 파일을 복사해 한 항목만 바꾸고 `--config`로 넘긴다. A 한계 처리 비교 `"A_DLS": {"limits": "clamp"}` → `--algos A_DLS`, C 풀이 방식 비교 `"C_eaik": {"select": "sew"}` → `--algos C_eaik` (느려서 `--ids "T1_*"` 등으로 나눠 작업 여러 개). C 사람 팔꿈치 없이(A·B와 같은 입력) `"C_eaik": {"select": "continuity"}` → `--algos C_eaik`, 결과 `v1_3_Ccont` (격자라 224개 약 25분, 작업 하나로). C 해 바뀜 튐 대책 `"C_eaik": {"select": "smooth"}` → `--algos C_eaik`, 결과 `v1_3_Csmooth` (224개 약 11분, 작업 하나로, `results_v1_2.md` 9절). sbatch 안에서는 `. ~/use_robot.sh`의 `conda activate`가 CondaError를 내지만, `source ~/use_robot.sh` 한 창에서 제출하면 환경이 넘어간다. 바꾼 설정 파일은 `/tmp`가 아니라 `~/out/본인이름/` 아래에 둔다 (계산 노드에서 `/tmp`가 안 보임).
 - 출력: `$OUT/<알고리즘>/<ID>.npz`, `$OUT/summary.csv` (에피소드 × 알고리즘 한 줄: 손목 오차 95%·최대·1 cm 넘은 프레임 수, 팔 회전각, 시간, 빈 값 처리 수, 재시작 수), `$OUT/run_info_<작업번호>.json` (노드·설정·축척·패키지 버전·git 커밋).
 - `$OUT`은 5-2 `metrics.py run --retarget $OUT`으로 그대로 읽는다.
 
@@ -102,11 +102,12 @@ TCP는 플랜지(`robot.urdf` `iiwa_link_ee_kuka` = `robot.xml` `attachment_site
 |---|---|---|---|
 | 한 번 계산 | dq = Jᵀ(JJᵀ + λ²I)⁻¹e, λ 0.05, 최대 100회 | QP min Σ cost‖J dq + e‖², 최대 100회 | 3번 관절 1° 격자(341개) × 해 최대 8개 → 한계 안 해만 → 고름 → 0.1°로 다듬기 |
 | 관절 한계 | 잘라냄 (`limits: clip`, 본 결과). 비교용 `clamp`: 한계에 걸릴 관절을 한계까지 보내 묶고 남은 몫을 나머지 관절로 다시 계산 | QP 제약 | 한계 밖 해를 버림 |
-| 팔꿈치 | 입력 없음, 손목만 (`w_elbow 0`). `--w-elbow 0.5`면 남는 1자유도(영공간)로 사람 팔꿈치 쪽 (v1.1) | 입력 없음, 손목만 (`w_elbow 0`), home 쪽 1e-6. `--w-elbow 0.1`이면 팔꿈치 가중치 (v1.1) | 사람 SEW 각이 원래 입력. **`sew` (v1.3 본 결과)**: 사람 SEW 각으로 팔꿈치 고정 → 해석해 → 직전 프레임과 가장 가까운 해 (한계 밖이면 사람 각에서 1°씩 벌려 가장 가까운 각, 팔꿈치가 안 보이거나 해가 없으면 격자로) / `human` (v1.2, 비교용): 3번 관절 격자 탐색 후 팔꿈치가 사람과 가장 비슷한 해 |
+| 팔꿈치 | 입력 없음, 손목만 (`w_elbow 0`). `--w-elbow 0.5`면 남는 1자유도(영공간)로 사람 팔꿈치 쪽 (v1.1) | 입력 없음, 손목만 (`w_elbow 0`), home 쪽 1e-6. `--w-elbow 0.1`이면 팔꿈치 가중치 (v1.1) | 사람 SEW 각이 원래 입력. **`sew` (v1.3 본 결과)**: 사람 SEW 각으로 팔꿈치 고정 → 해석해 → 직전 프레임과 가장 가까운 해 (한계 밖이면 사람 각에서 1°씩 벌려 가장 가까운 각, 팔꿈치가 안 보이거나 해가 없으면 격자로) / `human` (v1.2, 비교용): 3번 관절 격자 탐색 후 팔꿈치가 사람과 가장 비슷한 해 / `smooth` (11/25, 비교용): 에피소드 전체를 보고 해 경로를 고름 (아래) |
 | 시작 | 직전 프레임 해 (첫 프레임 home) | 〃 | 직전 자세와의 거리를 동점 처리에 씀 |
 
 - `--select continuity`면 C도 사람 팔꿈치를 쓰지 않는다 (비교 실험용).
-- A는 프레임마다 관절 한계에 걸린 반복 수·관절을 npz `limit_iters`, `limit_joints`에, C `sew`는 사람 각에서 벗어난 각을 `sew_delta`에 남긴다 (분석용).
+- `--select smooth`: `sew`·`continuity`는 프레임마다 직전 자세와 가장 가까운 해를 골라, 쓰던 해가 한계·도달 범위 밖으로 사라지는 순간 다른 갈래로 튄다 (C SEW 저크 RMS 평균 7,140, 30° 튐 331). smooth는 프레임마다 3번 관절 5° 격자 × EAIK 해를 후보로 두고, 후보 점수(`w_swivel` × 사람과 팔 회전각 차이² + `w_limit` × 관절 한계 10° 안 근접²)와 이웃 프레임 비용(Σ (관절 속도 / 속도 한계)² + `w_over` × 한계 초과²)의 합이 가장 작은 경로를 Viterbi(DP)로 고른 뒤, 3번 관절을 가우시안 스무딩(`smooth_sigma` 2프레임)하고 같은 갈래로 다시 푼다 (손목은 그대로 정확). 에피소드 전체를 본 뒤 정하는 오프라인 방식. 기본값 `dp_grid_deg` 5, `w_swivel` 2000, `w_limit` 1, `w_over` 100 (`w_swivel`은 저크가 가장 큰 T1_E067·T2_E015로 정함: 8이면 팔이 사람과 반대(~160°), 50000이면 튐이 돌아옴). 224개: 저크 평균 7,140 → 3,485, 30° 튐 331 → 106, 팔 회전각 중앙 25.0° → 29.5°, 성공률 같음 (`results_v1_2.md` 9절).
+- A는 프레임마다 관절 한계에 걸린 반복 수·관절을 npz `limit_iters`, `limit_joints`에, C `sew`는 사람 각에서 벗어난 각을 `sew_delta`에, C `smooth`는 관절 속도 한계를 넘는 프레임 사이 변화를 `branch_switch`에 남긴다 (분석용).
 - C의 TCP 보정: EAIK 끝 프레임은 7번 관절 위치라 플랜지보다 플랜지 축으로 0.045 m 안쪽, 회전 차이 0. 시작할 때 자동으로 재고 확인한다.
 
 ---
