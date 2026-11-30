@@ -62,6 +62,47 @@ def find_video(folder):
     return vids[0]
 
 
+def find_episode_folder(raw, episode_id, cam):
+    """녹화 폴더 위치. cam: 'exo_front' 같은 카메라 이름 또는 'ego'. 두 배치를 모두 받는다.
+      1) <raw>/<ID>_<cam>/      (프로토콜 이름 규칙대로 바꾼 폴더)
+      2) <raw>/<cam>/<ID>/      (서버 ~/data/raw/<날짜>/ 배치: 카메라별 폴더 아래 에피소드)
+    둘 다 없으면 1)의 경로를 돌려준다 (호출한 쪽이 없다고 안내하도록)."""
+    raw = Path(raw)
+    cands = [raw / f"{episode_id}_{cam}", raw / cam / episode_id]
+    return next((p for p in cands if p.is_dir()), cands[0])
+
+
+def match_frames(x, t, name=""):
+    """영상에서 뽑은 값 x (프레임 축 0) 를 data.jsonl 시각 t 길이에 맞춘다.
+    앱이 녹화를 멈출 때 마지막 프레임의 시각 줄을 못 쓰는 경우가 있어 영상이 1프레임 많을 수 있다
+    (T1 300개 중 30개, 전부 +1). 그때만 마지막 프레임을 버리고, 그 외 차이는 ValueError."""
+    if len(x) == len(t) + 1:
+        return x[:-1]
+    if len(x) != len(t):
+        raise ValueError(f"{name}: 영상 프레임 {len(x)} != 시각 {len(t)} (data.jsonl 형식 확인)")
+    return x
+
+
+def read_records(path):
+    """episodes/records.csv (촬영 기록지를 옮긴 표) -> {episode_id: 행 dict}.
+    열: episode_id, task, layout, speed, purpose, case_tags, collector, hand(right/left), notes"""
+    with open(path, newline="", encoding="utf-8") as f:
+        return {r["episode_id"]: r for r in csv.DictReader(f)}
+
+
+def kp_cache_path(cache, cam, episode_id, hand):
+    """extract_all.py 가 저장하는 영상 전체 2D(exo) / pinch(ego) 위치. process_episode.py --cache 가 읽는다."""
+    return Path(cache) / cam / f"{episode_id}_{hand}.npy"
+
+
+def find_calib(calib_dir, episode_id):
+    """에피소드에 맞는 보정 파일. 촬영 중 카메라가 움직인 구간은 exo_calib_T1_E017.json (E017 부터) 처럼 따로 있다
+    (sync/RECALIB.md). 시작 번호가 이 에피소드 이하인 것 중 가장 늦은 파일, 없으면 exo_calib_T{n}.json."""
+    calib_dir, (task, num) = Path(calib_dir).expanduser(), episode_id.split("_")
+    seg = sorted(p for p in calib_dir.glob(f"exo_calib_{task}_E*.json") if p.stem.split("_")[-1] <= num)
+    return seg[-1] if seg else calib_dir / f"exo_calib_{task}.json"
+
+
 class SyncError(Exception):
     pass
 

@@ -2,7 +2,7 @@
 
 > 이 문서는 팀원과 코드 어시스턴트(VS Code 등)가 프로젝트 맥락을 한 번에 파악하기 위한 요약입니다.
 > 연구 목적·평가 방법의 기준은 멘토 제공 「학생 안내서」와 「역할 가이드」입니다. 이 문서와 어긋나면 그쪽을 따릅니다.
-> 최종 갱신: 2026-10-05
+> 최종 갱신: 2026-11-04
 
 ---
 
@@ -49,7 +49,7 @@ exit
   - `~/project` 안에 생긴 파일이 나중에 main에 같은 경로로 합쳐지면 다음 사람의 `git pull`이 막히고, 두 사람이 같은 경로에 덮어쓰게 됨
 - `git pull`이 에러로 멈추면 임의로 지우거나 되돌리지 말고 팀 채팅에 알려주세요 (누가 서버 `~/project`에서 커밋했거나 파일을 고쳐 둔 경우 멈출 수 있음. 커밋으로 갈라진 경우는 `pull.ff only` 설정으로 merge 대신 에러가 나게 해둠)
 - 그냥 `conda activate robot` 금지 → 반드시 `source ~/use_robot.sh` (이유는 5절)
-- `robot` 환경에 `pip install` 금지 → 필요한 패키지는 정구현에게 요청
+- `robot` 환경 패키지는 필요할 때 담당자가 직접 설치 — 반드시 5절 절차(백업 → 미리보기 → `python -m pip` 설치 → 확인 → 팀 알림·5절 표 갱신)대로
 - GPU는 `--job-name "작업_본인이름"`으로 잡고, 끝나면 바로 `exit`
 - 로그인 서버(ABRM02)에서 무거운 계산 직접 돌리지 않기 — 모든 팀 공용 입구
 - p02는 7일 넘으면 강제 종료 → 긴 학습은 체크포인트 저장
@@ -63,24 +63,30 @@ exit
 
 - 경북대 종합설계프로젝트 × ㈜크라우드웍스 산학협력 (멘토: 오진성 책임연구원)
 - 팀원: 정구현(팀장), 차서현, 신서연, 제효정 — 컴퓨터학부 4학년
-- 주제: 사람의 ego/exo 영상 → 손목 궤적 추출 → **리타게팅 알고리즘 4종을 같은 데이터로 비교** → 대표 알고리즘 데이터로 OpenVLA LoRA 1회 학습(파이프라인 실증)
+- 주제: 사람의 ego/exo 영상 → 손목 궤적 추출 → **리타게팅 알고리즘 3종을 같은 데이터로 비교** → 대표 알고리즘 데이터로 OpenVLA LoRA 1회 학습(파이프라인 실증)
 
 ### 전체 흐름
 ```
 수집(ego·exo 촬영) → 가공(키포인트·행동 라벨) → 싱크 확인(지난 학기 검출 알고리즘 재사용)
-→ 리타게팅(A·B·C·D) ─┬→ [연구 본체] MuJoCo 재생·지표 측정 → 알고리즘 × 케이스 비교표
+→ 리타게팅(A·B·C) ───┬→ [연구 본체] MuJoCo 재생·지표 측정 → 알고리즘 × 케이스 비교표
                       └→ [보조] 대표 알고리즘 1개 → OpenVLA LoRA 학습 → MSE·CI-MSE 점검
 ```
 
 ### 비교 알고리즘
-| 축 | 알고리즘 | 방식 | 구현 |
-|---|---|---|---|
-| A | DLS IK | 반복, 관절 한계는 계산 후 자르기 | pinocchio 자체 구현 |
-| B | 제약 QP IK | 반복, 관절 한계를 QP 제약으로 | mink (MuJoCo 모델 사용) |
-| C | 닫힌 해 | 반복 없이 기하 공식으로 해 전부 계산 | IK-Geo (7자유도는 SEW 각, stereo-sew) |
-| D (조건부) | 병렬 시드 최적화 | 여러 시작점 동시 최적화 | PyRoki |
+| 축 | 알고리즘 | 방식 | 팔꿈치 반영 | 구현 |
+|---|---|---|---|---|
+| A | DLS IK | 자코비안 반복, 관절 한계는 계산 후 자르기 (clip) | 손목만 (v1.2) | pinocchio 자체 구현 |
+| B | 제약 QP IK | 반복, 관절 한계·속도를 QP 제약으로 | 손목만 (v1.2) | mink (MuJoCo 모델 사용) |
+| C | 닫힌 해 | 반복 없이 기하 공식으로 해 계산 | 사람 SEW 각으로 팔꿈치를 고정해 해석해를 구하고 직전 프레임과 가장 가까운 해 선택 (한계 밖이면 가장 가까운 각, v1.3 11/7 확정. 이전: 3번 관절 격자 탐색) | EAIK (C++ 기반 파이썬 패키지, URDF 자동 분해) |
 
-- 네 알고리즘 모두 **학습하지 않음**. 매 프레임 독립적으로 IK를 푸는 계산 절차.
+- 세 알고리즘 모두 **학습하지 않음**. 매 프레임 독립적으로 IK를 푸는 계산 절차.
+- **C는 IK-Geo → EAIK로 변경 (2026-11-04).** 오프라인 회의에서 멘토 의견: EAIK는 C++ 기반에 `pip`로 바로 쓰고, URDF(`robot/robot.urdf`)에서 구조를 자동 분해함. 내부는 IK-Geo와 같은 기하 부분문제라 "닫힌 해" 축의 의미는 같음
+  - EAIK는 7자유도를 관절 하나를 고정해 6자유도로 풀고, SEW 각을 직접 받지 않음 → 3번 관절 격자 탐색 래퍼(팔 회전각 맞추기)를 4번이 작성 (`retarget/eaik_ik.py`). 논문에는 "EAIK + 팔 회전각 1차원 탐색"으로 적음
+- **D(PyRoki, 병렬 시드 최적화)는 제외 (2026-11-04).**
+- 팔꿈치는 위치가 아니라 **팔 회전각**(어깨-손목 축 둘레 팔꿈치 방향)으로 맞춤. 사람·로봇 팔 길이가 달라 위치는 맞출 수 없고, 회전각은 길이와 무관함. 입력: 어깨·팔꿈치·손목 3D + 손 방향 (3번 키포인트에 모두 있음)
+- **세 알고리즘 모두 기존 알고리즘 그대로 (2026-11-06 팀 결정, T10 대체).** A·B는 손목만 받고, C는 사람 SEW 각이 원래 입력. 멘토 11/6: 세 알고리즘 결과는 모두 관절각 7개, 팔꿈치는 FK로 구함 → 팔 회전각 차이는 알고리즘 특성으로 보고. (이전 11/05 결정: 세 알고리즘 모두 사람 팔꿈치 입력)
+  - 사람 팔꿈치가 안 보이는 프레임은 셋 다 직전 팔꿈치를 유지, 보간하지 않음. 맨 앞 프레임은 처음 보인 팔꿈치 방향을 씀 (자세한 규칙: `retarget/README.md`)
+  - 그래서 5-2의 팔 회전각 차이는 순위가 아닌 참고 지표 (`metrics/definitions.md` 2.2)
 - 학습되는 것은 OpenVLA 하나뿐이며, 알고리즘 순위 비교에 쓰지 않음.
 
 ### 평가 지표 (5-2, 학습 없이 재생 결과로 계산)
@@ -95,10 +101,13 @@ exit
 
 | 항목 | 결정 |
 |---|---|
-| 타깃 로봇 | **KUKA LBR iiwa14 (R820)**, 7자유도 single-arm + 그리퍼 (평행 그리퍼 모델은 직접 추가) |
+| 타깃 로봇 | **KUKA LBR iiwa14 (R820)**, 7자유도 single-arm, **그리퍼 없음** → TCP = 플랜지 (MJCF `attachment_site`) (2026-11-03 결정) |
 | 시뮬레이터 | **MuJoCo** (Isaac Sim 불가 판정, 4절 참고) |
 | 촬영 장비 | iPhone (멘토 추천 앱: NeRFCapture / Spectacular Rec / AR Recorder — 연속 녹화가 기본인 Spectacular Rec 우선 테스트) |
-| 학습 모델 | OpenVLA-7B + LoRA, 대표 알고리즘 1개 데이터로 1회 |
+| 비교 알고리즘 | A DLS / B mink / C **EAIK** (2026-11-04: C를 IK-Geo → EAIK, D PyRoki 제외) |
+| 팔꿈치 입력 | **A·B 손목만, C는 사람 SEW 각이 원래 입력** (2026-11-06, "기존 알고리즘 그대로"). 안 보인 프레임은 직전 팔꿈치 유지 → `retarget/README.md` |
+| 패키지 설치 | 서버 `robot` 환경 패키지는 **필요할 때 담당자가 직접 설치** (2026-11-05). 절차는 5절 |
+| 학습 모델 | OpenVLA-7B + LoRA, **알고리즘 C(EAIK) 데이터로 1회** (2026-11-06). 데이터 형식 **RLDS**, max_steps **20,000**, 평가는 기존 계획 유지 → 5절 「OpenVLA 학습」 |
 | 코드 관리 | GitHub `2026-2-CDP1/project`, 브랜치 → PR → main |
 
 ---
@@ -193,10 +202,60 @@ echo "robot 환경 활성화됨: $(which python)"
 | pin (pinocchio) | 4.1.0 |
 | numpy | 2.2.6 |
 | absl-py | 2.5.0 |
+| mink | 1.3.0 |
+| qpsolvers | 4.13.0 |
+| daqp | 0.10.3 |
+| scipy | 1.15.3 |
+| eaik | 1.2.2 |
+| matplotlib | 3.10.9 |
+
+- mink·qpsolvers·daqp·scipy는 4번 역할 가이드 준비 단계 패키지(알고리즘 B), 2026-10-16 추가
+- eaik(알고리즘 C)·matplotlib, 2026-11-05 추가 (제효정). 함께 들어온 패키지: urchin, trimesh, lxml, pycollada, pyribbit, pyglet, networkx, pillow 등. 기존 패키지 버전은 바뀌지 않음. 설치 전 목록 백업: 서버 `~/robot_env_freeze_before_eaik.txt`
 
 - 확인: `python -c "import mujoco, pinocchio; print(mujoco.__version__, pinocchio.__version__)"`
-- **이 환경에 팀원이 임의로 pip install 하지 않기** (공유 환경, 동시 설치 시 꼬임) → 필요 패키지는 정구현에게 요청
-- 이후 추가 예정: mink, IK-Geo 파이썬 래퍼(멘토 확인 필요), OpenCV, pandas, matplotlib 등
+- 이후 추가 예정: OpenCV, pandas 등
+
+### 패키지 설치 (필요할 때 담당자가 직접, 2026-11-05)
+공유 환경이라 한 사람의 설치가 모두의 실행에 영향을 줍니다. 아래 순서를 지키고, **동시에 두 사람이 설치하지 않도록 설치 전 팀 채팅에 알립니다.**
+```bash
+source ~/use_robot.sh                                  # 프롬프트가 (robot) 인지 확인
+which python; python -m pip --version                  # 둘 다 .../envs/robot/... 이어야 함
+python -m pip freeze > ~/robot_env_freeze_before_<패키지>.txt          # 1) 백업
+python -m pip install --dry-run <패키지>==<버전>                         # 2) 미리보기: numpy·mujoco·pinocchio·scipy 버전이 바뀌면 멈추고 팀과 상의
+python -m pip install <패키지>==<버전>                                  # 3) 설치
+diff ~/robot_env_freeze_before_<패키지>.txt <(python -m pip freeze) | grep "^<"   # 4) 기존 패키지가 바뀌었으면 출력됨 (비어 있어야 정상)
+cd ~/project && python replay/replay.py --check --out ~/out/본인이름/replay_check  # 5) 재생 점검이 그대로 되는지
+```
+- **`pip` 대신 `python -m pip`**: `(base)` 상태나 PATH 순서 때문에 그냥 `pip`은 홈 폴더 옛 가상환경(`~/bin/pip`)에 설치될 수 있음 (2026-11-05 실제로 발생, 되돌림)
+- 설치 후 위 패키지 표에 버전을 적고 팀 채팅에 알립니다. 버전은 `==`로 고정합니다
+
+### OpenVLA 학습 (7번, `openvla` 환경, 2026-11-06)
+`robot` 환경과 **별도**의 conda 환경. 공유 `robot` 환경은 건드리지 않음.
+```bash
+source ~/use_openvla.sh      # 매번. ~/.bashrc 의 LD_LIBRARY_PATH(CUDA 12 cuDNN)를 비워 PyTorch(cu118)와 충돌을 막음
+```
+- 설치 스크립트 `~/vla/setup_openvla.sh`, OpenVLA 코드 `~/vla/openvla` (commit `c8f03f4`), 모델 `~/vla/models/openvla-7b`
+- 버전 (역할 가이드 7번의 검증된 버전과 동일): torch 2.2.0+cu118, torchvision 0.17.0, transformers 4.40.1, tokenizers 0.19.1, timm 0.9.10, peft 0.11.1, flash-attn 2.5.5, tensorflow 2.15.0, tensorflow-datasets 4.9.3. 전체 목록 `~/out/guhyeon/openvla_env_freeze.txt`
+  - 설치 중 맞춘 것: `tensorflow-metadata` 1.14.0 (최신 1.21은 TF 2.15와 충돌), 그에 맞춰 protobuf 3.20.3, `wandb` 0.16.6
+- Slurm 제출은 **bash 스크립트로** (`sbatch ... script.sh`). `--wrap "source ..."`은 sh로 실행돼 환경이 안 켜짐
+- 학습 기록은 wandb offline (`WANDB_MODE=offline`, `~/vla/openvla/wandb/`)
+
+**결정 (2026-11-06)**
+| 항목 | 결정 | 이유 |
+|---|---|---|
+| 학습 데이터 | 알고리즘 **C(EAIK)** 결과 1개로 1회 | 리타게팅 시험에서 C가 가장 좋아 보임. 근거는 지표 결과가 나오면 확인해 기록 |
+| 데이터 형식 | **RLDS** (`knu_retarget`) | OpenVLA 공식 학습 코드(`vla-scripts/finetune.py`)가 `RLDSDataset`만 읽음. 10/16 멘토가 말한 LeRobot은 쓰지 않고, 대신 observation·action·state 키가 빠지지 않는지 변환 때 점검 |
+| 행동 (action) | **다음 스텝의 7관절 각도** `q[t+1]` (rad, 7개) | C 결과(`q`)를 변환 없이 정답으로 씀. 7관절이라 그리퍼 자리 없이 7개가 맞음. 예측값을 `replay()`로 바로 재생·평가 |
+| OpenVLA 코드 수정 | 행동 형식 `JOINT_POS_ABS`(관절각 7개, 그리퍼 없음, 7개 모두 정규화) 추가 + 데이터셋 `knu_retarget` 등록. `prismatic/vla/datasets/rlds/oxe/`의 `configs.py`·`transforms.py`·`materialize.py` | OpenVLA 로더는 손끝 형식(`EEF_POS`·`EEF_R6`)만 받음. 손끝 형식으로 등록하면 마지막 값을 그리퍼로 보고 정규화를 건너뛰어 7번 관절(±3.05 rad)이 −1~1 밖에서 잘림. 데이터셋 등록(`configs.py`·`transforms.py`)은 원래 필요한 작업(역할 가이드 7번) |
+| 상태 (state) | 현재 7관절 각도 `q[t]` | RLDS 형식상 기록 (OpenVLA 입력에는 안 씀) |
+| 이미지 | **exo_front** 1장 | C 결과의 시간축이 exo_front라 프레임을 그대로 짝지음. 장면 전체가 보이고 손 놓친 비율이 낮음 (ego는 49~65%) |
+| 프레임 간격 | **10 Hz** (T1·T3 60 fps는 6장마다, T2 30 fps는 3장마다 1장) | OpenVLA 사전학습 데이터 대부분이 3~20 Hz. 앞뒤 장면이 거의 같은 30~60 Hz는 다음 행동을 배울 거리가 적음 |
+| 지시문 | T1 `pick up the cup` / T2 `stack the block` / T3 `move the block` (변환 때 확정) | 태스크마다 한 문장 |
+| 학습 설정 | LoRA rank 32, 배치 8 × 누적 2 (유효 16), lr 5e-4, `image_aug True`, max_steps 20,000, save_steps 2,000, `--save_latest_checkpoint_only False` | 가이드 4단계 값. 배치는 시험 학습 최대 메모리 39.8 GB로 확인 |
+| 저장 | 체크포인트 `~/out/guhyeon/runs/` (개당 약 15 GB × 10개 ≈ 150 GB), 레포 `runs/`에는 설정·로그만 | 산출물은 `~/project` 밖 |
+
+- **시험 학습 (가이드 1단계, LIBERO `libero_spatial_no_noops` 200스텝):** 손실 12.0 → 약 3.0, 행동 정확도 13% → 약 40%, 최대 메모리 39.8 GB, 스텝당 약 2.9초 (20,000스텝 ≈ 16시간 + 저장 시간). 스크립트 `~/vla/smoke_libero.sh`
+- `image_aug True`로 학습하므로 **추론 때 영상 가운데를 잘라 넣어야 함** (8번 평가에 전달)
 
 ---
 
@@ -268,7 +327,7 @@ git -C ~/project branch -D results/metrics-summary
 ### .gitignore (대용량은 깃에 올리지 않음)
 - 제외: 영상(`*.mp4`, `*.mov` 등), 키포인트·궤적(`*.npy`, `*.npz`), `*.tfrecord*`, 컨테이너(`*.sif`), `runs/` 안의 체크포인트·가중치(`*.pt`, `*.bin`, `*.safetensors`), `rlds/data/`, `sync/calib/`, `replay/videos/`
 - `runs/`의 학습 설정·로그 같은 작은 파일은 커밋 대상
-- 대용량 데이터의 공용 저장 위치는 촬영 단계 전에 결정 예정 (서버 `/abr/coss37/` 아래 레포와 같은 폴더 구조 후보)
+- 대용량 원본 데이터는 서버 `~/data/raw/`에 둠 (구조: `episodes/RAW_DATA.md`)
 
 ---
 
@@ -276,8 +335,8 @@ git -C ~/project branch -D results/metrics-summary
 
 ```
 project/
-├── robot/       # 1번: 팔 모델(robot.urdf, robot.xml), joint_limits.csv, gripper.csv, fk_check.md, sim_decision.md
-├── sync/        # 2번: protocol.md, exo_calib.json, sync.csv
+├── robot/       # 1번: 팔 모델(robot.urdf, robot.xml), joint_limits.csv, fk_check.md, sim_decision.md
+├── sync/        # 2번: README.md(먼저 읽기), sync.csv, exo_calib_T{n}.json, protocol.md, 싱크·보정 코드
 ├── episodes/    # 3번: <에피소드ID>/ 영상·키포인트·라벨·meta.json
 ├── retarget/    # 4번: common.py, config.json, <알고리즘>/<에피소드ID>.npz
 ├── replay/      # 5-1번: replay.py, 나란히 보기 영상
@@ -287,12 +346,17 @@ project/
 └── eval/        # 8번: 평가 결과
 ```
 - 에피소드 ID: `T{태스크번호}_E{세 자리}` (예: `T2_E017`)
-- 알고리즘 폴더명: `A_DLS`, `B_mink`, `C_ikgeo`, `D_pyroki`
+- 알고리즘 폴더명: `A_DLS`, `B_mink`, `C_eaik`
 
 ## 8. 공통 규칙 (역할 가이드)
 - 단위: 길이 m, 각도 rad, 시간 s
 - 쿼터니언 저장 순서: **(w, x, y, z)** — scipy `as_quat()` 기본값은 (x, y, z, w)이므로 변환 필요
 - 좌표계: 영상 좌표는 테이블 좌표계(2번 정의), 로봇 궤적은 로봇 베이스 좌표계
+- **영상 방향·카메라 보정: `sync/protocol.md` 8절 규칙을 따른다** (영상·키포인트·좌표를 다루는 역할 모두)
+  - 영상은 **저장된 그대로** 읽는다 (`cv2.CAP_PROP_ORIENTATION_AUTO = 0`). 폰의 회전 꼬리표(0/90/180/270)는 믿을 수 없어서 무시
+  - 거꾸로 찍힌 영상은 `sync/upright_<날짜>.csv`의 `upright_rot`만큼 **메모리에서만** 세워서 인식·학습 이미지에 쓰고, 좌표는 저장 화면 기준으로 되돌려 저장 (원본 파일은 고치지 않음)
+  - 보정은 **태스크 단위**: 태스크마다 체커보드 `T{n}_check`로 만든 `sync/exo_calib_T{n}.json`을 쓴다. 에피소드 ID의 태스크 번호로 고른다 (`T2_E017` → `exo_calib_T2.json`)
+- **카메라 간 시간 맞추기: `sync/sync.csv`** — 기준 카메라 `exo_front` 대비 `left`·`right`·`ego` 시간 차. `episodes/tools/io_utils.read_sync_row`로 읽는다. 쓰는 법·열 뜻은 `sync/README.md`
 - 설정·지표 정의는 **결과 보기 전에 고정**. 바꾸면 이유 기록 후 모든 알고리즘에 재적용
 - 풀이 실패·키포인트 누락은 **지우지 않고 기록** (그 자체가 비교 지표)
 - 결과 넘기기 전에 받는 사람에게 파일 한두 개로 먼저 확인
@@ -309,22 +373,28 @@ project/
 - [x] 로컬 ↔ GitHub 연결 확인 (정구현)
 - [x] 작업 흐름 확정: 노트북 브랜치 → PR → main / 서버는 main pull·실행 전용
 - [x] 서버 `~/project` 설정: `pull.ff only`, 팀원별 커밋 명령 `git c 본인이름` 등록, main 동기화 확인
+- [x] 원본 데이터 서버 정리 (2026-11-04): `~/data/raw/T{1,2,3}/{exo_front,exo_left,exo_right,ego}/T{n}_E001~E075` + 체커보드 `T{n}_check` (원본 zip 내용과 대조 검증 후 zip 삭제, 원본 zip은 공유 드라이브에 있음) → `episodes/RAW_DATA.md`
+- [x] 2번 싱크·보정 (신서연, 2026-11-04): `sync/sync.csv` T1~T3 675행 모두 `usable=1` (검증 오차 최대 36 ms), `sync/exo_calib_T1~T3.json` (재투영 오차 평균 0.82~1.06 px) → `sync/README.md`
 
-### 다음 (1번 역할: 로봇·시뮬레이터 셋업)
-1. KUKA LBR iiwa14 (R820)의 URDF·MJCF 확보 (출처는 `robot/SOURCES.md`)
-   - MJCF는 MuJoCo Menagerie `kuka_iiwa_14`, URDF는 Drake 모델. iiwa7과 링크 길이가 다르니 섞이지 않게 주의
-   - 알고리즘 C는 SEW 각 방식(stereo-sew)으로 적용 → 4번 담당과 함께 확인
-2. 모델 확인 — 서버엔 모니터가 없으므로 `mujoco.viewer` 대신 **GPU 노드에서 오프스크린 렌더링(`MUJOCO_GL=egl`)으로 PNG 저장** 후 VS Code Remote-SSH 또는 scp로 확인
-3. TCP 정의 (그리퍼 두 손가락 끝 중간점, MJCF는 site / URDF는 고정 관절 링크)
-4. `joint_limits.csv` — 두 파일 관절 한계 비교·일치
-5. FK 일치 검사 — 무작위 자세 200개, TCP 위치·방향 차이 ≤ 1e-6 → `fk_check.md`
-6. `gripper.csv` — 그리퍼 열림/닫힘 관절값과 손가락 폭(m)
-7. 4번·5-1번 담당이 `robot/` 파일을 로드해 보는지 확인
+- [x] 1번 로봇 셋업: iiwa14 URDF·MJCF 확보, 관절 한계 일치, FK 일치(무작위 200자세, 오차 1e-15), TCP = 플랜지 → `robot/model_checks.md`
+- [x] 5-1 재생 함수 `replay(q_traj)` v1 형태 고정 → `replay/README.md`
+- [x] 비교 알고리즘 확정 (2026-11-04): A DLS / B mink / C EAIK, D 제외 (1절)
+- [x] 7번 OpenVLA 환경 (정구현, 2026-11-06): `openvla` 환경 설치, 모델 다운로드, LIBERO 200스텝 시험 학습 통과, 학습 데이터 형식·설정 결정 (5절 「OpenVLA 학습」)
+- [x] 6번 RLDS 변환 파이프라인 (정구현, 2026-11-06): OpenVLA 패치(`rlds/openvla/`), 변환(`rlds/make_knu_retarget.py`), RLDS 빌더·점검(`rlds/knu_retarget/`, `rlds/check_rlds.py`). C 리허설 결과 84개 → 5,595스텝 → OpenVLA 50스텝 학습 통과, 7관절 모두 정규화 확인 → `rlds/README.md`, `rlds/train/README.md`
+
+### 다음
+1. **3번 에피소드:** 에피소드마다 시작·끝 프레임 라벨(`episodes/labeling_rules.md`) → `episodes/tools/process_episode.py`로 키포인트·3D 궤적 생성 (보정은 태스크별 `--calib sync/exo_calib_T{n}.json`). 아직 실제 데이터에 돌리지 않음
+2. **4번 리타게팅:** A·B·C 첫 구현 완료(2026-11-05, 시험 에피소드 T1_E004) → `retarget/README.md`. 남은 것: 멘토 확인(팔 길이 비율·로봇 자리, 팔꿈치 입력, C의 3번 관절 탐색), 3번 전체 에피소드가 나오면 일괄 실행 → `retarget/<알고리즘>/<에피소드ID>.npz`
+   - C: EAIK 왕복 검사 1000/1000 통과 (`retarget/eaik_check.py`). `robot` 환경에 eaik 1.2.2 설치 (5절)
+3. **5-2 지표:** `metrics/definitions.md` 멘토 확인 후 고정 → `metrics.py`, `summary.md`. 저크 Δt가 1/30으로 적혀 있으나 exo_front는 약 60 fps → 30 Hz로 맞출지 Δt를 고칠지 결정
+4. **6 RLDS 변환 · 7 OpenVLA LoRA 학습 (정구현):** 파이프라인 점검 완료(리허설 84개). 남은 것: 최종 C 결과(225개)가 나오면 `rlds/run_convert.sh` → `rlds/build.py` → `rlds/check_rlds.py` → `rlds/train/train_knu.sh`(20,000스텝, 약 하루, 체크포인트 약 150 GB). 학습 후 추론 점검(가이드 7번 6단계)
+5. **8 평가:** 시작 전
 
 ### 보류·확인 필요
 - 멘토 쪽 소통 담당자 지정 후 미팅 일정
-- IK-Geo 파이썬 패키지 종류(ik-geo / EAIK) 멘토 확인
-- 대용량 데이터 공용 저장 위치
+- C(EAIK)의 3번 관절 처리: 상수 고정이 아니라 프레임마다 격자 탐색 — 10/16 "3번 고정하지 말 것"에 맞는지 (4번, 멘토 확인)
+- 팔꿈치 입력 팀 결정(T10)을 멘토에 알리기, 팔 길이 비율·로봇 자리 (4번, 멘토 확인)
+- **C 결과의 관절 한계 근처 비율** (2026-11-06, RLDS 점검에서 발견): C 리허설 결과 5,595스텝 중 joint2 38.1%, joint6 6.1%, joint4 0.5%가 관절 한계(±2.094 rad) 1e-3 rad 이내. 팔 길이 비율·로봇 자리 설정 영향인지 확인하고, 최종 결과에서 다시 잼 (4번, `rlds/check_rlds.py`)
 - 팀원별 `git c` 등록 이메일이 각자 GitHub 계정(Settings → Emails)에 등록돼 있는지 확인
 - (선택) 서버 관리자에게 GPU 노드 드라이버 535+ 업그레이드 가능 여부 문의 → 가능하면 Isaac Sim 재검토
 - (선택) 팀원별 SSH 공개키를 서버 `~/.ssh/authorized_keys`에 등록 → 비밀번호 없이 접속·VS Code Remote-SSH 편의
