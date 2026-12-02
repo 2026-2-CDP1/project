@@ -33,7 +33,9 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "metrics"))
+# 레포 밖(예: ~/out/본인이름/)에 복사해 시험할 때는 ~/project/metrics 를 쓴다 (run_all.py 의 ROBOT_DIR 과 같은 방식)
+METRICS_DIR = HERE.parent / "metrics" if (HERE.parent / "metrics" / "metrics.py").exists() else Path("~/project/metrics").expanduser()
+sys.path.insert(0, str(METRICS_DIR))
 import metrics as M  # noqa: E402  5-2 지표 계산 (load_limits, read_ts, jerk_rms, velocity_limit_exceed_rate)
 
 ALGOS = ("A_DLS", "B_mink", "C_eaik")
