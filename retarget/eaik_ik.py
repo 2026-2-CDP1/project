@@ -205,6 +205,12 @@ class EaikIK:
             return None
         n /= np.linalg.norm(n)
         b = np.cross(u, n)
+        # 미리 거르기 (12/2, 결과는 그대로 · 시간만 줄임). 4번 관절은 어깨–손목 거리 d 로만 정해진다 (팔꿈치 내각).
+        # |q4| 가 한계 밖이면 어떤 팔 회전각에서도 한계 안 해가 없음 → EAIK 를 부르지 않고 바로 격자 방식으로
+        cos_in = (common.L_UPPER ** 2 + common.L_FORE ** 2 - d ** 2) / (2 * common.L_UPPER * common.L_FORE)
+        q4_abs = np.pi - np.arccos(np.clip(cos_in, -1.0, 1.0))
+        if q4_abs > min(-self.lo[3], self.hi[3]) + PREFILTER_MARGIN:
+            return None
         for k in range(int(np.pi / SEW_STEP) + 1):
             for delta in ((0.0,) if k == 0 else (k * SEW_STEP, -k * SEW_STEP)):
                 E = common.robot_elbow_target(S, W, np.cos(delta) * n + np.sin(delta) * b)
