@@ -205,15 +205,23 @@ class EaikIK:
             return None
         n /= np.linalg.norm(n)
         b = np.cross(u, n)
-        # 미리 거르기 (12/2, 결과는 그대로 · 시간만 줄임). 4번 관절은 어깨–손목 거리 d 로만 정해진다 (팔꿈치 내각).
-        # |q4| 가 한계 밖이면 어떤 팔 회전각에서도 한계 안 해가 없음 → EAIK 를 부르지 않고 바로 격자 방식으로
+        # 미리 거르기 (12/2, 결과는 그대로 · 시간만 줄임). 팔꿈치 점 E 가 정해지면 1·2번 관절은 (q1, q2) 두 쌍뿐이고
+        # 두 쌍의 |q2| 가 같다. 4번 관절은 어깨–손목 거리 d 로만 정해진다 (팔꿈치 내각). 그래서
+        #   |q4| 가 한계 밖  → 어떤 팔 회전각에서도 한계 안 해가 없음 → EAIK 를 부르지 않고 바로 격자 방식으로
+        #   |q2| 가 한계 밖인 팔 회전각 → 그 각은 EAIK 를 부르지 않고 건너뜀
+        # 기준에 PREFILTER_MARGIN 여유를 둬서 경계 근처 각은 건너뛰지 않음 (원래처럼 EAIK 로 확인). 탐색 순서(0, +1°, −1°, …)는 그대로.
         cos_in = (common.L_UPPER ** 2 + common.L_FORE ** 2 - d ** 2) / (2 * common.L_UPPER * common.L_FORE)
         q4_abs = np.pi - np.arccos(np.clip(cos_in, -1.0, 1.0))
         if q4_abs > min(-self.lo[3], self.hi[3]) + PREFILTER_MARGIN:
             return None
         ks = np.arange(int(np.pi / SEW_STEP) + 1)
         deltas = np.stack([ks * SEW_STEP, -ks * SEW_STEP], axis=1).ravel()[1:]     # 0, +1°, −1°, +2°, −2°, …
-        for delta in deltas:
+        x = (common.L_UPPER ** 2 - common.L_FORE ** 2 + d ** 2) / (2 * d)            # common.robot_elbow_target 과 같은 식
+        r = np.sqrt(max(common.L_UPPER ** 2 - x ** 2, 0.0))
+        ez = (S[2] + x * u[2] + r * (np.cos(deltas) * n[2] + np.sin(deltas) * b[2]) - S[2]) / common.L_UPPER
+        q2_abs = np.arccos(np.clip(ez, -1.0, 1.0))
+        keep = q2_abs <= min(-self.lo[1], self.hi[1]) + PREFILTER_MARGIN
+        for delta in deltas[keep]:
             delta = float(delta)
             E = common.robot_elbow_target(S, W, np.cos(delta) * n + np.sin(delta) * b)
             if E is None:
