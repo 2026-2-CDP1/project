@@ -42,3 +42,14 @@ COLS = ["episode_id", "algo", "frames", "dur_s", "dur_scaled_s", "stretch", "uni
         "slow_frac", "vel_exceed_before", "vel_exceed_after", "jerk_before", "jerk_after", "vel_peak_after"]
 
 
+def speed_ratio(q, ts, vmax, vel_frac=DEFAULT["vel_frac"], ratio_rate=DEFAULT["ratio_rate"], max_pass=200):
+    """구간마다 속도 배율 s (T−1,) ∈ (0, 1]. 반환 (s, s_raw) — s_raw 는 2) 제한 전."""
+    dt = np.diff(ts)
+    if np.any(dt <= 0):
+        raise ValueError("타임스탬프가 늘어나지 않음")
+    need = (np.abs(np.diff(q, axis=0)) / (vel_frac * vmax)).max(axis=1)       # 구간마다 필요한 최소 시간 (s)
+    s_raw = np.where(need > 0, np.minimum(1.0, dt / np.maximum(need, 1e-300)), 1.0)
+    s = s_raw.copy()
+    return s, s_raw
+
+
