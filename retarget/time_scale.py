@@ -62,3 +62,17 @@ def speed_ratio(q, ts, vmax, vel_frac=DEFAULT["vel_frac"], ratio_rate=DEFAULT["r
     return s, s_raw
 
 
+def retime(q, ts, vmax, vel_frac=DEFAULT["vel_frac"], ratio_rate=DEFAULT["ratio_rate"]):
+    """반환 dict: ts_scaled (T,), ratio (T−1,), ratio_raw, ts_resampled (T',), q_resampled (T',7)."""
+    q, ts = np.asarray(q, float), np.asarray(ts, float)
+    s, s_raw = speed_ratio(q, ts, vmax, vel_frac, ratio_rate)
+    ts_new = ts[0] + np.concatenate([[0.0], np.cumsum(np.diff(ts) / s)])
+    step = float(np.median(np.diff(ts)))
+    n = int(np.floor((ts_new[-1] - ts_new[0]) / step + 1e-9)) + 1
+    t_res = ts_new[0] + step * np.arange(n)
+    if t_res[-1] < ts_new[-1] - 1e-9:                                        # 마지막 자세까지 포함
+        t_res = np.append(t_res, t_res[-1] + step)
+    q_res = np.stack([np.interp(t_res, ts_new, q[:, j]) for j in range(q.shape[1])], axis=1)
+    return {"ts_scaled": ts_new, "ratio": s, "ratio_raw": s_raw, "ts_resampled": t_res, "q_resampled": q_res}
+
+
