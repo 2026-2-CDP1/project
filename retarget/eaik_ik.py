@@ -211,29 +211,31 @@ class EaikIK:
         q4_abs = np.pi - np.arccos(np.clip(cos_in, -1.0, 1.0))
         if q4_abs > min(-self.lo[3], self.hi[3]) + PREFILTER_MARGIN:
             return None
-        for k in range(int(np.pi / SEW_STEP) + 1):
-            for delta in ((0.0,) if k == 0 else (k * SEW_STEP, -k * SEW_STEP)):
-                E = common.robot_elbow_target(S, W, np.cos(delta) * n + np.sin(delta) * b)
-                if E is None:
-                    return None
-                e = (E - S) / common.L_UPPER
-                q2 = float(np.arccos(np.clip(e[2], -1.0, 1.0)))
-                q1 = float(np.arctan2(e[1], e[0]))
-                pool = []
-                for a1, a2 in ((q1, q2), (wrap(q1 + np.pi), -q2)):     # 같은 팔꿈치 점을 만드는 두 쌍
-                    q3 = self.q3_for_elbow(a1, a2, E, W)
-                    if q3 is None:
+        ks = np.arange(int(np.pi / SEW_STEP) + 1)
+        deltas = np.stack([ks * SEW_STEP, -ks * SEW_STEP], axis=1).ravel()[1:]     # 0, +1°, −1°, +2°, −2°, …
+        for delta in deltas:
+            delta = float(delta)
+            E = common.robot_elbow_target(S, W, np.cos(delta) * n + np.sin(delta) * b)
+            if E is None:
+                return None
+            e = (E - S) / common.L_UPPER
+            q2 = float(np.arccos(np.clip(e[2], -1.0, 1.0)))
+            q1 = float(np.arctan2(e[1], e[0]))
+            pool = []
+            for a1, a2 in ((q1, q2), (wrap(q1 + np.pi), -q2)):     # 같은 팔꿈치 점을 만드는 두 쌍
+                q3 = self.q3_for_elbow(a1, a2, E, W)
+                if q3 is None:
+                    continue
+                for v in (q3, wrap(q3 + np.pi)):
+                    if not (self.lo[LOCK] <= v <= self.hi[LOCK]):
                         continue
-                    for v in (q3, wrap(q3 + np.pi)):
-                        if not (self.lo[LOCK] <= v <= self.hi[LOCK]):
-                            continue
-                        for q, ls in self.candidates(HPRobot(self.H, self.P, [(LOCK, float(v))]), v, T_e):
-                            if not ls and np.linalg.norm(self.elbow_points(q[None])[0] - E) < ELBOW_TOL:
-                                pool.append((q, v))
-                if pool:
-                    Q = np.array([p[0] for p in pool])
-                    i = int(np.argmin(np.linalg.norm(wrap(Q - q_prev), axis=1)))   # 직전 프레임과 가장 가까운 해
-                    return pool[i][0], len(pool), pool[i][1], delta
+                    for q, ls in self.candidates(HPRobot(self.H, self.P, [(LOCK, float(v))]), v, T_e):
+                        if not ls and np.linalg.norm(self.elbow_points(q[None])[0] - E) < ELBOW_TOL:
+                            pool.append((q, v))
+            if pool:
+                Q = np.array([p[0] for p in pool])
+                i = int(np.argmin(np.linalg.norm(wrap(Q - q_prev), axis=1)))   # 직전 프레임과 가장 가까운 해
+                return pool[i][0], len(pool), pool[i][1], delta
         return None
 
     def solve(self, q_prev, p_des, R_des, n_h=None):
