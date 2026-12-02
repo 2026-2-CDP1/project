@@ -60,6 +60,7 @@ TIE = 1e-3           # human 모드에서 팔꿈치 차이가 거의 같을 때 
 SELECTS = ("human", "continuity", "sew", "smooth")
 SEW_STEP = np.radians(1.0)   # sew 모드: 사람 팔 회전각으로 한계 안 해가 없을 때 벗어나 보는 간격
 ELBOW_TOL = 1e-5             # sew 모드: 해의 팔꿈치가 정한 팔꿈치 점과 같다고 보는 거리 (m)
+PREFILTER_MARGIN = 1e-3      # sew 모드 미리 거르기: 2·4번 관절이 한계에서 이만큼(rad) 넘게 벗어나야 건너뜀 (경계는 EAIK 로 확인)
 LIM_MARGIN = np.radians(10.0)  # smooth: 관절 한계에서 이 안쪽으로 들어가면 unary 벌점
 REFINE_MAX = np.radians(20.0)  # smooth: 스무딩한 3번 값으로 다시 푼 해가 DP 해에서 이보다 멀면(다른 갈래) 버림
 DEFAULT = {"grid_deg": 1.0, "refine_deg": 0.1, "sat_eps": 1e-3,
