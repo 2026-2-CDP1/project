@@ -50,6 +50,15 @@ def speed_ratio(q, ts, vmax, vel_frac=DEFAULT["vel_frac"], ratio_rate=DEFAULT["r
     need = (np.abs(np.diff(q, axis=0)) / (vel_frac * vmax)).max(axis=1)       # 구간마다 필요한 최소 시간 (s)
     s_raw = np.where(need > 0, np.minimum(1.0, dt / np.maximum(need, 1e-300)), 1.0)
     s = s_raw.copy()
+    if ratio_rate > 0 and len(s) > 1:
+        for _ in range(max_pass):
+            before = s.copy()
+            for i in range(1, len(s)):                                       # 앞으로: 빨라지는 쪽 제한
+                s[i] = min(s[i], s[i - 1] + ratio_rate * dt[i - 1] / s[i - 1])
+            for i in range(len(s) - 2, -1, -1):                              # 뒤로: 느려지는 쪽 제한
+                s[i] = min(s[i], s[i + 1] + ratio_rate * dt[i + 1] / s[i + 1])
+            if np.max(before - s) < 1e-12:
+                break
     return s, s_raw
 
 
