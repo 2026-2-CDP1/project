@@ -93,3 +93,61 @@ def episode_row(eid, algo, q, ts, r, vmax):
             "vel_peak_after": round(float(v_peak), 4)}                       # 다시 뽑은 궤적 최대 |v|/vmax (≤ vel_frac)
 
 
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--retarget", required=True, help="리타게팅 결과 폴더 (<알고리즘>/<ID>.npz)")
+    ap.add_argument("--episodes", required=True, help="3번 episodes 폴더 (<ID>/exo_ts.csv)")
+    ap.add_argument("--out", required=True, help="결과 폴더 (~/project 밖)")
+    ap.add_argument("--algos", nargs="+", default=list(ALGOS), choices=ALGOS)
+    ap.add_argument("--ids", nargs="*", help='에피소드 ID 패턴 (예: "T1_*")')
+    ap.add_argument("--vel-frac", type=float, default=DEFAULT["vel_frac"], help="속도 한계의 이 비율까지 (기본 0.98)")
+    ap.add_argument("--ratio-rate", type=float, default=DEFAULT["ratio_rate"],
+                    help="새 시간 1초당 속도 배율 변화 상한 (기본 2.0, 0 이하 = 제한 없음)")
+    ap.add_argument("--no-npz", action="store_true", help="요약 csv 만 (설정 비교용)")
+    a = ap.parse_args()
+
+    _, _, vmax = M.load_limits()
+    root, ep_root, out = Path(a.retarget).expanduser(), Path(a.episodes).expanduser(), Path(a.out).expanduser()
+    out.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for algo in a.algos:
+        files = sorted((root / algo).glob("*.npz"))
+        if a.ids:
+            files = [f for f in files if any(fnmatch.fnmatch(f.stem, p) for p in a.ids)]
+        for f in files:
+            eid = f.stem
+            q = np.load(f)["q"]
+            ts = M.read_ts(ep_root / eid / "exo_ts.csv")
+            if len(ts) != len(q):
+                print(f"건너뜀 {algo} {eid}: exo_ts {len(ts)} ≠ q {len(q)}")
+                continue
+            r = retime(q, ts, vmax, a.vel_frac, a.ratio_rate)
+            rows.append(episode_row(eid, algo, q, ts, r, vmax))
+            if not a.no_npz:
+                p = out / algo / f"{eid}.npz"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                np.savez(p, ts_scaled=r["ts_scaled"], ratio=r["ratio"], ts_resampled=r["ts_resampled"],
+                         q_resampled=r["q_resampled"],
+                         info=json.dumps({"source": str(f), "vel_frac": a.vel_frac, "ratio_rate": a.ratio_rate}))
+    path = out / "time_scale_summary.csv"
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=COLS)
+        w.writeheader()
+        w.writerows(rows)
+
+    print(f"vel_frac {a.vel_frac}  ratio_rate {a.ratio_rate}  ({len(rows)}개)")
+    print(f"{'':7s} {'늘어난 배율 중앙/95%':>20s} {'한 배율이면 중앙':>14s} {'속도 초과 전→후 %':>18s} {'저크 전→후 중앙':>18s}")
+    for algo in a.algos:
+        R = [r for r in rows if r["algo"] == algo]
+        if not R:
+            continue
+        g = lambda k: np.array([r[k] for r in R], float)  # noqa: E731
+        print(f"{algo:7s} {np.median(g('stretch')):9.2f} / {np.percentile(g('stretch'), 95):5.2f}"
+              f" {np.median(g('uniform_stretch')):16.2f}"
+              f" {100 * g('vel_exceed_before').mean():10.1f} → {100 * g('vel_exceed_after').mean():4.1f}"
+              f" {np.nanmedian(g('jerk_before')):10.0f} → {np.nanmedian(g('jerk_after')):5.0f}")
+    print(f"저장: {path}")
+
+
+if __name__ == "__main__":
+    main()
