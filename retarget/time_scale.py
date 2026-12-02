@@ -1,0 +1,44 @@
+"""IK 결과 시간 재조정 (time-scaling): 관절각 경로 q 는 그대로 두고 시간축만 늘려 관절 속도 한계 안으로 넣는다.
+
+왜: 시연 영상 속도 그대로 재생하면 관절 속도 한계를 넘는 구간이 A·B·C 모두 약 45% (5-2 정의서 2.5).
+    에피소드 전체를 한 배율로 느리게 하면 가장 빠른 구간에 맞춰 5~7배 길어진다 (metrics/episode_success.md 5절).
+방식 (구간별 감속, A·B·C 에 똑같이 적용, 알고리즘 결과 q 는 바꾸지 않음):
+  1) 이웃 프레임 구간 i 마다 필요한 시간  need_i = max_j |Δq_ij| / (vel_frac × vmax_j)
+     속도 배율 s_i = min(1, Δt_i / need_i)        (1 = 영상 속도 그대로, 0.2 = 5배 느리게. 영상보다 빠르게는 안 함)
+  2) 배율이 갑자기 바뀌지 않게, 새 시간 1초당 배율 변화를 ratio_rate 이하로 제한 (배율을 낮추기만 함 → 속도 한계는 그대로 지켜짐)
+       s_i ≤ s_{i−1} + ratio_rate × τ_{i−1},  s_i ≤ s_{i+1} + ratio_rate × τ_{i+1}   (τ = Δt / s, 새 구간 길이)
+     앞뒤로 번갈아 바뀌지 않을 때까지 반복. ratio_rate 0 이하면 제한 없음 (구간마다 필요한 만큼만)
+  3) 새 시각 t'_k = t_0 + Σ τ. 그 시각들 위에서 관절별 선형 보간으로 원래 fps 의 고른 시각에 다시 뽑음 (q_resampled)
+     선형 보간이라 다시 뽑은 궤적의 속도도 한계 안 (구간 속도의 가중 평균)
+한계: 가속도·저크 한계는 넣지 않음 (IK 결과의 해 바뀜 튐은 가속도로 보면 매우 큼 → 가속도까지 넣으면 그 프레임에서 멈춰야 함).
+      저크 RMS 는 재조정 전·후를 같이 보고.
+
+출력:
+  <out>/<알고리즘>/<ID>.npz   ts_scaled (T,) 원래 프레임의 새 시각 s / ratio (T−1,) 구간 속도 배율 /
+                               ts_resampled (T',) · q_resampled (T',7) 원래 fps 로 다시 뽑은 궤적 / info (JSON)
+  <out>/time_scale_summary.csv  에피소드 × 알고리즘: 길이(원래·새), 늘어난 배율, 한 배율로 할 때 필요한 배율,
+                                 속도 한계 초과율·저크 RMS (5-2 정의서 2.4·2.5 와 같은 계산, 전·후)
+실행 (서버, 레포 루트에서 source ~/use_robot.sh 후. CPU 만 씀):
+  python retarget/time_scale.py --retarget ~/out/hyojeong/retarget/v1_3 --episodes ~/out/seohyeon/episodes_v4 \\
+      --out ~/out/본인이름/time_scale
+  시험: --ids "T1_E00*" / 제한 비교: --ratio-rate 0 (제한 없음), 1, 2(기본), 4
+"""
+import argparse
+import csv
+import fnmatch
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "metrics"))
+import metrics as M  # noqa: E402  5-2 지표 계산 (load_limits, read_ts, jerk_rms, velocity_limit_exceed_rate)
+
+ALGOS = ("A_DLS", "B_mink", "C_eaik")
+DEFAULT = {"vel_frac": 0.98, "ratio_rate": 2.0}
+COLS = ["episode_id", "algo", "frames", "dur_s", "dur_scaled_s", "stretch", "uniform_stretch", "ratio_min",
+        "slow_frac", "vel_exceed_before", "vel_exceed_after", "jerk_before", "jerk_after", "vel_peak_after"]
+
+
