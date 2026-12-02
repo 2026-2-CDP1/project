@@ -76,3 +76,20 @@ def retime(q, ts, vmax, vel_frac=DEFAULT["vel_frac"], ratio_rate=DEFAULT["ratio_
     return {"ts_scaled": ts_new, "ratio": s, "ratio_raw": s_raw, "ts_resampled": t_res, "q_resampled": q_res}
 
 
+def episode_row(eid, algo, q, ts, r, vmax):
+    """요약 한 줄. 속도 한계 초과율·저크는 5-2 와 같은 함수로 (30 Hz 로 맞춰 계산)."""
+    dur, dur_new = ts[-1] - ts[0], r["ts_scaled"][-1] - r["ts_scaled"][0]
+    step = r["ts_resampled"][1] - r["ts_resampled"][0] if len(r["ts_resampled"]) > 1 else np.nan
+    v_peak = (np.abs(np.diff(r["q_resampled"], axis=0)) / step / vmax).max() if len(r["q_resampled"]) > 1 else 0.0
+    return {"episode_id": eid, "algo": algo, "frames": len(q), "dur_s": round(dur, 3), "dur_scaled_s": round(dur_new, 3),
+            "stretch": round(dur_new / dur, 3) if dur > 0 else np.nan,
+            "uniform_stretch": round(1.0 / r["ratio_raw"].min(), 3),         # 에피소드 전체를 한 배율로 늦출 때
+            "ratio_min": round(float(r["ratio"].min()), 4),
+            "slow_frac": round(float((r["ratio"] < 1.0).mean()), 4),        # 느리게 한 구간 비율
+            "vel_exceed_before": round(M.velocity_limit_exceed_rate(q, ts, vmax), 4),
+            "vel_exceed_after": round(M.velocity_limit_exceed_rate(r["q_resampled"], r["ts_resampled"], vmax), 4),
+            "jerk_before": round(M.jerk_rms(q, ts)[0], 1),
+            "jerk_after": round(M.jerk_rms(r["q_resampled"], r["ts_resampled"])[0], 1),
+            "vel_peak_after": round(float(v_peak), 4)}                       # 다시 뽑은 궤적 최대 |v|/vmax (≤ vel_frac)
+
+
