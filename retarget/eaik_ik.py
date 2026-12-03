@@ -60,6 +60,7 @@ TIE = 1e-3           # human 모드에서 팔꿈치 차이가 거의 같을 때 
 SELECTS = ("human", "continuity", "sew", "smooth")
 SEW_STEP = np.radians(1.0)   # sew 모드: 사람 팔 회전각으로 한계 안 해가 없을 때 벗어나 보는 간격
 ELBOW_TOL = 1e-5             # sew 모드: 해의 팔꿈치가 정한 팔꿈치 점과 같다고 보는 거리 (m)
+PREFILTER_MARGIN = 1e-3      # sew 모드 미리 거르기: 2·4번 관절이 한계에서 이만큼(rad) 넘게 벗어나야 건너뜀 (경계는 EAIK 로 확인)
 LIM_MARGIN = np.radians(10.0)  # smooth: 관절 한계에서 이 안쪽으로 들어가면 unary 벌점
 REFINE_MAX = np.radians(20.0)  # smooth: 스무딩한 3번 값으로 다시 푼 해가 DP 해에서 이보다 멀면(다른 갈래) 버림
 DEFAULT = {"grid_deg": 1.0, "refine_deg": 0.1, "sat_eps": 1e-3,
@@ -204,29 +205,45 @@ class EaikIK:
             return None
         n /= np.linalg.norm(n)
         b = np.cross(u, n)
-        for k in range(int(np.pi / SEW_STEP) + 1):
-            for delta in ((0.0,) if k == 0 else (k * SEW_STEP, -k * SEW_STEP)):
-                E = common.robot_elbow_target(S, W, np.cos(delta) * n + np.sin(delta) * b)
-                if E is None:
-                    return None
-                e = (E - S) / common.L_UPPER
-                q2 = float(np.arccos(np.clip(e[2], -1.0, 1.0)))
-                q1 = float(np.arctan2(e[1], e[0]))
-                pool = []
-                for a1, a2 in ((q1, q2), (wrap(q1 + np.pi), -q2)):     # 같은 팔꿈치 점을 만드는 두 쌍
-                    q3 = self.q3_for_elbow(a1, a2, E, W)
-                    if q3 is None:
+        # 미리 거르기 (12/2, 결과는 그대로 · 시간만 줄임). 팔꿈치 점 E 가 정해지면 1·2번 관절은 (q1, q2) 두 쌍뿐이고
+        # 두 쌍의 |q2| 가 같다. 4번 관절은 어깨–손목 거리 d 로만 정해진다 (팔꿈치 내각). 그래서
+        #   |q4| 가 한계 밖  → 어떤 팔 회전각에서도 한계 안 해가 없음 → EAIK 를 부르지 않고 바로 격자 방식으로
+        #   |q2| 가 한계 밖인 팔 회전각 → 그 각은 EAIK 를 부르지 않고 건너뜀
+        # 기준에 PREFILTER_MARGIN 여유를 둬서 경계 근처 각은 건너뛰지 않음 (원래처럼 EAIK 로 확인). 탐색 순서(0, +1°, −1°, …)는 그대로.
+        cos_in = (common.L_UPPER ** 2 + common.L_FORE ** 2 - d ** 2) / (2 * common.L_UPPER * common.L_FORE)
+        q4_abs = np.pi - np.arccos(np.clip(cos_in, -1.0, 1.0))
+        if q4_abs > min(-self.lo[3], self.hi[3]) + PREFILTER_MARGIN:
+            return None
+        ks = np.arange(int(np.pi / SEW_STEP) + 1)
+        deltas = np.stack([ks * SEW_STEP, -ks * SEW_STEP], axis=1).ravel()[1:]     # 0, +1°, −1°, +2°, −2°, …
+        x = (common.L_UPPER ** 2 - common.L_FORE ** 2 + d ** 2) / (2 * d)            # common.robot_elbow_target 과 같은 식
+        r = np.sqrt(max(common.L_UPPER ** 2 - x ** 2, 0.0))
+        ez = (S[2] + x * u[2] + r * (np.cos(deltas) * n[2] + np.sin(deltas) * b[2]) - S[2]) / common.L_UPPER
+        q2_abs = np.arccos(np.clip(ez, -1.0, 1.0))
+        keep = q2_abs <= min(-self.lo[1], self.hi[1]) + PREFILTER_MARGIN
+        for delta in deltas[keep]:
+            delta = float(delta)
+            E = common.robot_elbow_target(S, W, np.cos(delta) * n + np.sin(delta) * b)
+            if E is None:
+                return None
+            e = (E - S) / common.L_UPPER
+            q2 = float(np.arccos(np.clip(e[2], -1.0, 1.0)))
+            q1 = float(np.arctan2(e[1], e[0]))
+            pool = []
+            for a1, a2 in ((q1, q2), (wrap(q1 + np.pi), -q2)):     # 같은 팔꿈치 점을 만드는 두 쌍
+                q3 = self.q3_for_elbow(a1, a2, E, W)
+                if q3 is None:
+                    continue
+                for v in (q3, wrap(q3 + np.pi)):
+                    if not (self.lo[LOCK] <= v <= self.hi[LOCK]):
                         continue
-                    for v in (q3, wrap(q3 + np.pi)):
-                        if not (self.lo[LOCK] <= v <= self.hi[LOCK]):
-                            continue
-                        for q, ls in self.candidates(HPRobot(self.H, self.P, [(LOCK, float(v))]), v, T_e):
-                            if not ls and np.linalg.norm(self.elbow_points(q[None])[0] - E) < ELBOW_TOL:
-                                pool.append((q, v))
-                if pool:
-                    Q = np.array([p[0] for p in pool])
-                    i = int(np.argmin(np.linalg.norm(wrap(Q - q_prev), axis=1)))   # 직전 프레임과 가장 가까운 해
-                    return pool[i][0], len(pool), pool[i][1], delta
+                    for q, ls in self.candidates(HPRobot(self.H, self.P, [(LOCK, float(v))]), v, T_e):
+                        if not ls and np.linalg.norm(self.elbow_points(q[None])[0] - E) < ELBOW_TOL:
+                            pool.append((q, v))
+            if pool:
+                Q = np.array([p[0] for p in pool])
+                i = int(np.argmin(np.linalg.norm(wrap(Q - q_prev), axis=1)))   # 직전 프레임과 가장 가까운 해
+                return pool[i][0], len(pool), pool[i][1], delta
         return None
 
     def solve(self, q_prev, p_des, R_des, n_h=None):
